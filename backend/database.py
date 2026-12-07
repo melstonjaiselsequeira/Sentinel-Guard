@@ -1,13 +1,25 @@
 import sqlite3
 import os
 import json
+import shutil
 
-DB_FILE = os.path.join(os.path.dirname(__file__), 'sentinel_guard.db')
+IS_VERCEL = bool(os.environ.get('VERCEL'))
+BUNDLED_DB_FILE = os.path.join(os.path.dirname(__file__), 'sentinel_guard.db')
+DB_FILE = '/tmp/sentinel_guard.db' if IS_VERCEL else BUNDLED_DB_FILE
+
+
+def _ensure_vercel_db():
+    """On Vercel's read-only filesystem, copy the bundled DB into writable /tmp on cold start."""
+    if IS_VERCEL and not os.path.exists(DB_FILE) and os.path.exists(BUNDLED_DB_FILE):
+        shutil.copy2(BUNDLED_DB_FILE, DB_FILE)
+
 
 def get_db_connection():
+    _ensure_vercel_db()
     conn = sqlite3.connect(DB_FILE, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA journal_mode=WAL;')
+    if not IS_VERCEL:
+        conn.execute('PRAGMA journal_mode=WAL;')
     return conn
 
 def init_db():

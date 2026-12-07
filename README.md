@@ -183,10 +183,9 @@ curl -X POST http://localhost:5000/api/import-dataset
 **Backend**
 - [Flask](https://flask.palletsprojects.com/) — Python web framework
 - [Flask-CORS](https://flask-cors.readthedocs.io/) — Cross-origin resource sharing
-- [pandas](https://pandas.pydata.org/) — Data manipulation
-- [scikit-learn](https://scikit-learn.org/) — Isolation Forest anomaly detection
-- [ReportLab](https://www.reportlab.com/) — PDF report generation
-- SQLite — Embedded database (no setup required)
+- Pure-Python Isolation Forest & Statistical Engine — Lightweight anomaly detection (serverless-ready, zero heavy ML binary bloat)
+- [ReportLab](https://www.reportlab.com/) — PDF incident report generation
+- SQLite — Embedded database (auto-copied to `/tmp` on Vercel serverless)
 
 **Frontend**
 - [React 19](https://react.dev/) — UI framework
@@ -194,6 +193,59 @@ curl -X POST http://localhost:5000/api/import-dataset
 - [Tailwind CSS v4](https://tailwindcss.com/) — Utility-first CSS
 - [Recharts](https://recharts.org/) — Chart library
 - [Lucide React](https://lucide.dev/) — Icon library
+
+---
+
+## ☁️ Deploying to Vercel (Frontend + Backend Together)
+
+Sentinel Guard is pre-configured to deploy **both the React frontend and the Python Flask API** in a single Vercel project using `vercel.json` and `api/index.py`.
+
+### Option 1 — Create a New Deployment via Vercel Dashboard (GitHub)
+
+1. **Push your repository to GitHub:**
+   ```powershell
+   git add .
+   git commit -m "Configure full-stack Vercel deployment"
+   git push origin main
+   ```
+2. **Create a new Vercel project:**
+   - Go to [vercel.com/new](https://vercel.com/new) and sign in with GitHub.
+   - Click **Import** next to your `Sentinel-Guard` repository.
+3. **Configure the project settings (on the Configure Project screen):**
+   - **Project Name**: Choose any name you like (e.g., `sentinel-guard`).
+   - **Framework Preset**: Select **Other** (so `vercel.json` controls both the Vite frontend build and the Python Flask API).
+   - **Root Directory**: Keep as **`./`** (the repository root — do **not** change it to `frontend`).
+   - **Build and Output Settings**: Leave untouched — `vercel.json` automatically sets:
+     - Build Command: `cd frontend && npm install && npm run build`
+     - Output Directory: `frontend/dist`
+     - API Rewrite: `/api/*` → `/api/index.py` (Flask)
+   - **Environment Variables**: None required (the frontend automatically uses same-origin `/api/...` in production).
+4. **Click `Deploy`:**
+   - Vercel will build the React frontend and deploy the Python Flask serverless API together.
+
+### Option 2 — Create a New Deployment via Vercel CLI
+
+```powershell
+# From the repository root
+npx vercel login
+npx vercel --prod
+```
+When prompted:
+- **Set up and deploy?** → `Y`
+- **Link to existing project?** → `N` (creates a brand-new project)
+- **In which directory is your code located?** → `./`
+- **Want to modify these settings?** → `N` (uses `vercel.json`)
+
+### Verify Your Deployment
+
+1. Open `https://<your-app>.vercel.app/api/health` — it should return:
+   ```json
+   {"status": "ok"}
+   ```
+2. Open `https://<your-app>.vercel.app` — the top bar should display **`STATUS: SYSTEM ONLINE`** with all dashboard charts, alerts, investigation details, and PDF exports working.
+
+> [!NOTE]
+> On Vercel's serverless runtime, the SQLite database is automatically copied to `/tmp/sentinel_guard.db` (or auto-seeded from `sample_data/` on cold start). Changes made via CSV upload or alert status updates persist while the serverless instance is warm and reset on a cold start. For permanent cloud persistence across cold starts, swap SQLite for a hosted database (e.g., PostgreSQL / Neon / Supabase / Turso).
 
 ---
 
