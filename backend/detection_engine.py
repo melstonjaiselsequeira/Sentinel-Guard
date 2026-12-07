@@ -18,17 +18,46 @@ RULE_WEIGHTS = {
     "First-Time Sensitive Access": 15
 }
 
-def parse_hour_from_timestamp(ts_str):
-    try:
-        # Expected format: YYYY-MM-DD HH:MM:SS
-        dt = datetime.strptime(ts_str.strip(), "%Y-%m-%d %H:%M:%S")
-        return dt.hour
-    except Exception:
+TIMESTAMP_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%d-%m-%Y %H:%M:%S",
+    "%d-%m-%Y %H:%M",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M",
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+)
+
+
+def parse_timestamp(ts_str):
+    if ts_str is None:
+        return None
+    s = str(ts_str).strip()
+    if not s:
+        return None
+    for fmt in TIMESTAMP_FORMATS:
         try:
-            dt = datetime.fromisoformat(ts_str.strip())
-            return dt.hour
-        except Exception:
-            return 12  # Default to mid-day if parsing fails
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def normalize_timestamp(ts_str):
+    """Normalize supported timestamp strings to canonical ISO 'YYYY-MM-DD HH:MM:SS'."""
+    dt = parse_timestamp(ts_str)
+    if dt is not None:
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    return str(ts_str).strip()
+
+
+def parse_hour_from_timestamp(ts_str):
+    dt = parse_timestamp(ts_str)
+    return dt.hour if dt is not None else 12  # Default to mid-day if parsing fails
 
 def is_external_email(dest):
     dest_lower = dest.lower()
@@ -162,7 +191,25 @@ def train_isolation_forest(logs_df):
     model.fit(X)
     return model
 
-def evaluate_log(log, users_dict, baselines_dict, iso_forest_model=None, prior_access_set=None):
+def predict_isolation_forest_batch(iso_forest_model, logs_list):
+    """Batch-predict Isolation Forest anomaly labels (-1 or 1) for a list of log dicts."""
+    if iso_forest_model is None or not logs_list:
+        return [1] * len(logs_list)
+    sens_map = {'LOW': 1, 'MEDIUM': 2, 'HIGH': 3, 'CRITICAL': 4}
+    q_map = {'SELECT': 1, 'UPDATE': 2, 'DELETE': 3, 'INSERT': 4, 'EXPORT': 5}
+    X = np.array([
+        [
+            parse_hour_from_timestamp(l['timestamp']),
+            int(l['rowcount']),
+            sens_map.get(l['data_sensitivity'], 1),
+            q_map.get(l['query_type'], 1),
+        ]
+        for l in logs_list
+    ])
+    return iso_forest_model.predict(X).tolist()
+
+
+def evaluate_log(log, users_dict, baselines_dict, iso_forest_model=None, prior_access_set=None, iso_pred=None):
     """
     Evaluates a single log event and calculates rule matches, anomalies, risk score, severity, and AI narrative.
     
@@ -269,12 +316,9 @@ def evaluate_log(log, users_dict, baselines_dict, iso_forest_model=None, prior_a
         anomalies_detected.append("Elevated Row Count (Z-Score: {:.2f})".format(z_rowcount))
         statistical_points += 15
         
-    # IQR for Rowcount (Alternative threshold)
-    # We can model IQR anomaly by looking at rowcount exceeding median + 1.5 * IQR.
-    # If standard deviation is high, IQR helps capture strict bounds.
-    # For a log event, if rowcount > 5 * avg_rowcount, it is also flagged.
-    if rowcount > (avg_rowcount + 3 * std_rowcount):
-        anomalies_detected.append("Abnormal Query Size (IQR Outlier)")
+    # Extreme volume multiplier check (independent of std dev when variance is wide)
+    if avg_rowcount > 0 and rowcount > max(5000, avg_rowcount * 5.0):
+        anomalies_detected.append("Extreme Volume Spike ({:.1f}x baseline)".format(rowcount / avg_rowcount))
         statistical_points += 20
         
     # Hour pattern deviation
@@ -286,12 +330,15 @@ def evaluate_log(log, users_dict, baselines_dict, iso_forest_model=None, prior_a
             statistical_points += 25
             
     # Isolation Forest Anomaly
-    if iso_forest_model is not None:
+    if iso_pred is not None:
+        if iso_pred == -1:
+            anomalies_detected.append("Multi-Dimensional Behavior Anomaly (Isolation Forest)")
+            statistical_points += 40
+    elif iso_forest_model is not None:
         sens_map = {'LOW': 1, 'MEDIUM': 2, 'HIGH': 3, 'CRITICAL': 4}
         q_map = {'SELECT': 1, 'UPDATE': 2, 'DELETE': 3, 'INSERT': 4, 'EXPORT': 5}
         x_val = np.array([[hour, rowcount, sens_map.get(sensitivity, 1), q_map.get(query_type, 1)]])
         pred = iso_forest_model.predict(x_val)[0]
-        decision = iso_forest_model.decision_function(x_val)[0]
         if pred == -1:
             anomalies_detected.append("Multi-Dimensional Behavior Anomaly (Isolation Forest)")
             statistical_points += 40

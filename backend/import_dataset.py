@@ -84,13 +84,17 @@ RESOURCE_TO_ASSET = {
     'Customer_Vault':     'production_database',
     'File_Share':         'corporate_file_share',
     'HR_System':          'workday_hr',
+    'HRIS':               'workday_hr',
     'Finance_DB':         'sap_erp',
+    'GL_System':          'sap_erp',
     'CRM':                'salesforce_crm',
     'Admin_Panel':        'admin_panel',
+    'Admin_Console':      'admin_panel',
     'Email_Server':       'corporate_email',
     'Cloud_Storage':      'aws_iam_console',
     'Code_Repository':    'github_repositories',
     'Analytics_DB':       'analytics_database',
+    'BI_Tool':            'analytics_database',
 }
 
 TIME_CLASS_TO_HOURS = {
@@ -137,13 +141,16 @@ def systems_to_approved_assets(systems_str):
     return assets
 
 def tenure_months_from_hire(hire_date_str):
-    """Compute tenure in months from hire_date string."""
-    try:
-        hire = datetime.strptime(str(hire_date_str).strip(), '%Y-%m-%d')
-        delta = datetime.now() - hire
-        return max(1, int(delta.days / 30))
-    except Exception:
-        return 12
+    """Compute tenure in months from hire_date string (supports YYYY-MM-DD and DD-MM-YYYY)."""
+    s = str(hire_date_str).strip()
+    for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%Y/%m/%d', '%d/%m/%Y'):
+        try:
+            hire = datetime.strptime(s, fmt)
+            delta = datetime.now() - hire
+            return max(1, int(delta.days / 30))
+        except ValueError:
+            continue
+    return 12
 
 def derive_rowcount(query_type, sensitivity):
     """Derive a realistic rowcount with noise."""
@@ -217,9 +224,7 @@ def run_import():
         destination  = derive_destination(action, username, '')
         access_meth  = derive_access_method(action, row.get('source_ip', ''))
 
-        ts = str(row['timestamp']).strip()
-        if len(ts) == 16:
-            ts += ':00'
+        ts = detection_engine.normalize_timestamp(row['timestamp'])
 
         raw_logs.append({
             'timestamp':        ts,
@@ -246,16 +251,18 @@ def run_import():
     iso_forest = detection_engine.train_isolation_forest(logs_for_baseline)
 
     raw_logs.sort(key=lambda x: x['timestamp'])
+    iso_preds = detection_engine.predict_isolation_forest_batch(iso_forest, raw_logs)
     prior_access_set = set()
     evaluated_logs = []
 
-    for log in raw_logs:
+    for log, pred in zip(raw_logs, iso_preds):
         ev = detection_engine.evaluate_log(
             log=log,
             users_dict=users_dict,
             baselines_dict=baselines_dict,
             iso_forest_model=iso_forest,
             prior_access_set=prior_access_set,
+            iso_pred=pred,
         )
         evaluated_logs.append(ev)
         prior_access_set.add((log['user_id'], log['data_asset']))

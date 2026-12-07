@@ -22,6 +22,19 @@ database.init_db()
 REPORTS_DIR = os.path.join(os.path.dirname(__file__), 'reports')
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
+ALLOWED_ALERT_STATUSES = {
+    'OPEN',
+    'UNDER_INVESTIGATION',
+    'ESCALATED',
+    'CLOSED_RESOLVED',
+    'CLOSED_FALSE_POSITIVE',
+}
+
+
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    return jsonify({'status': 'ok'})
+
 
 @app.route('/api/ingest/logs', methods=['POST'])
 def ingest_logs():
@@ -77,7 +90,7 @@ def ingest_logs():
                 user_id     = str(row.get('user_id', '')).strip()
                 u_info      = users_dict.get(user_id, {})
                 norm_row = {
-                    'timestamp':        str(row['timestamp']).strip(),
+                    'timestamp':        detection_engine.normalize_timestamp(row['timestamp']),
                     'user_id':          user_id,
                     'username':         str(row.get('username', '')).strip(),
                     'department':       u_info.get('department', 'Unknown'),
@@ -97,7 +110,8 @@ def ingest_logs():
                                  'data_sensitivity', 'query_type', 'rowcount', 'access_method', 'destination']
                 if not all(col in row for col in required_cols):
                     return jsonify({'error': f'Missing columns in CSV. Required: {required_cols}'}), 400
-                norm_row = row
+                norm_row = dict(row)
+                norm_row['timestamp'] = detection_engine.normalize_timestamp(row['timestamp'])
 
             # Run evaluation
             eval_log = detection_engine.evaluate_log(
@@ -347,6 +361,14 @@ def get_alerts():
         search = request.args.get('search')
         start_date = request.args.get('startDate')
         end_date = request.args.get('endDate')
+        sort_by = request.args.get('sort', 'timestamp')
+        limit = request.args.get('limit', type=int)
+
+        iso_date_expr = (
+            "CASE WHEN SUBSTR(timestamp, 5, 1) = '-' "
+            "THEN SUBSTR(timestamp, 1, 10) "
+            "ELSE (SUBSTR(timestamp, 7, 4) || '-' || SUBSTR(timestamp, 4, 2) || '-' || SUBSTR(timestamp, 1, 2)) END"
+        )
         
         query = "SELECT id, timestamp, username, department, data_asset, risk_score, severity, status FROM access_logs WHERE 1=1"
         params = []
@@ -361,24 +383,24 @@ def get_alerts():
             query += " AND username LIKE ?"
             params.append(f"%{user}%")
         if start_date:
-            # DB timestamps are stored as 'DD-MM-YYYY HH:MM:SS'
-            # Reconstruct as YYYY-MM-DD for ISO comparison with the picker value
-            query += (
-                " AND (SUBSTR(timestamp,7,4) || '-' || SUBSTR(timestamp,4,2) || '-' || SUBSTR(timestamp,1,2)) >= ?"
-            )
+            query += f" AND ({iso_date_expr}) >= ?"
             params.append(start_date)
         if end_date:
-            query += (
-                " AND (SUBSTR(timestamp,7,4) || '-' || SUBSTR(timestamp,4,2) || '-' || SUBSTR(timestamp,1,2)) <= ?"
-            )
+            query += f" AND ({iso_date_expr}) <= ?"
             params.append(end_date)
         if search:
             query += " AND (username LIKE ? OR department LIKE ? OR data_asset LIKE ? OR destination LIKE ?)"
             search_param = f"%{search}%"
             params.extend([search_param, search_param, search_param, search_param])
             
-        # Sort by timestamp desc, then risk score desc
-        query += " ORDER BY timestamp DESC, risk_score DESC"
+        if sort_by == 'risk_score':
+            query += " ORDER BY risk_score DESC, timestamp DESC"
+        else:
+            query += " ORDER BY timestamp DESC, risk_score DESC"
+
+        if limit and limit > 0:
+            query += " LIMIT ?"
+            params.append(limit)
         
         conn = database.get_db_connection()
         cursor = conn.cursor()
@@ -482,11 +504,13 @@ def get_alert_detail(alert_id):
 @app.route('/api/alerts/<int:alert_id>/action', methods=['POST'])
 def take_alert_action(alert_id):
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         new_status = data.get('status') # e.g. ESCALATED, UNDER_INVESTIGATION, CLOSED_RESOLVED, CLOSED_FALSE_POSITIVE
         
         if not new_status:
             return jsonify({'error': 'Status is required'}), 400
+        if new_status not in ALLOWED_ALERT_STATUSES:
+            return jsonify({'error': f'Invalid status. Allowed: {sorted(ALLOWED_ALERT_STATUSES)}'}), 400
             
         conn = database.get_db_connection()
         cursor = conn.cursor()
@@ -508,17 +532,20 @@ def take_alert_action(alert_id):
 def download_pdf(alert_id):
     try:
         pdf_filename = f"incident_report_{alert_id}.pdf"
-        pdf_path = os.path.join(REPORTS_DIR, pdf_filename)
+        pdf_buffer = io.BytesIO()
         
-        # Generate the PDF
-        report_generator.generate_pdf_report(alert_id, pdf_path)
+        # Generate the PDF in memory
+        report_generator.generate_pdf_report(alert_id, pdf_buffer)
+        pdf_buffer.seek(0)
         
         return send_file(
-            pdf_path,
+            pdf_buffer,
             as_attachment=True,
             download_name=pdf_filename,
             mimetype='application/pdf'
         )
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 404
     except Exception as e:
         return jsonify({'error': f'Failed to generate PDF: {str(e)}'}), 500
 
@@ -556,9 +583,9 @@ def refresh_analysis():
     """Recalculate baselines, retrain Isolation Forest, and recompute risk scores for all events."""
     try:
         conn = database.get_db_connection()
-        # Read raw columns from access_logs (ignoring previous scoring output columns to prevent pollution)
+        # Read raw columns from access_logs (preserving id and status)
         db_logs = pd.read_sql_query("""
-            SELECT timestamp, user_id, username, department, data_asset, 
+            SELECT id, timestamp, user_id, username, department, data_asset, 
                    data_sensitivity, query_type, rowcount, access_method, 
                    destination, status 
             FROM access_logs
@@ -567,6 +594,8 @@ def refresh_analysis():
 
         if db_logs.empty:
             return jsonify({'success': True, 'message': 'No logs in database to analyze.'})
+
+        db_logs['timestamp'] = db_logs['timestamp'].apply(detection_engine.normalize_timestamp)
 
         # Load users dict
         users_dict = database.get_users_dict()
@@ -583,10 +612,12 @@ def refresh_analysis():
         evaluated_logs = []
         prior_access_set = set()
         
-        # Sort by timestamp to correctly recompute sequential "first-time access" triggers
+        # Sort by normalized ISO timestamp to correctly recompute sequential "first-time access" triggers
         db_logs_sorted = db_logs.sort_values('timestamp')
+        sorted_items = db_logs_sorted.to_dict(orient='records')
+        iso_preds = detection_engine.predict_isolation_forest_batch(iso_forest, sorted_items)
         
-        for _, row in db_logs_sorted.iterrows():
+        for row, pred in zip(sorted_items, iso_preds):
             log_item = {
                 'timestamp': row['timestamp'],
                 'user_id': row['user_id'],
@@ -604,20 +635,16 @@ def refresh_analysis():
                 users_dict=users_dict,
                 baselines_dict=baselines_dict,
                 iso_forest_model=iso_forest,
-                prior_access_set=prior_access_set
+                prior_access_set=prior_access_set,
+                iso_pred=pred
             )
+            eval_log['id'] = int(row['id'])
             eval_log['status'] = row['status']
             evaluated_logs.append(eval_log)
             prior_access_set.add((row['user_id'], row['data_asset']))
 
-        # Clear and save updated logs
-        conn = database.get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM access_logs")
-        conn.commit()
-        conn.close()
-
-        database.save_logs(evaluated_logs)
+        # Update logs in place so alert IDs remain stable
+        database.update_evaluated_logs(evaluated_logs)
 
         # Query counts for return
         conn = database.get_db_connection()

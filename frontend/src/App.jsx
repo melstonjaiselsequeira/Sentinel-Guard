@@ -16,13 +16,15 @@ import Alerts from './views/Alerts';
 import Investigation from './views/Investigation';
 import Architecture from './views/Architecture';
 import DatasetManagementModal from './components/DatasetManagementModal';
+import { API_BASE_URL } from './config';
 
 function App() {
   const [activePage, setActivePage] = useState('dashboard');
   const [selectedAlertId, setSelectedAlertId] = useState(null);
   const [isDatasetModalOpen, setIsDatasetModalOpen] = useState(false);
-  const [statusText, setStatusText] = useState('System Online');
-  const [statusColor, setStatusColor] = useState('text-cyber-success');
+  const [statusText, setStatusText] = useState('Connecting...');
+  const [statusColor, setStatusColor] = useState('text-cyber-warning');
+  const [isBackendOnline, setIsBackendOnline] = useState(true);
   const [dashboardStats, setDashboardStats] = useState({
     total_events: 0,
     total_users: 0,
@@ -33,13 +35,23 @@ function App() {
 
   const fetchStats = async () => {
     try {
-      const response = await fetch('http://localhost:5000/api/dashboard/summary');
+      const response = await fetch(`${API_BASE_URL}/api/dashboard/summary`);
       if (response.ok) {
         const data = await response.json();
         setDashboardStats(data);
+        setStatusText('System Online');
+        setStatusColor('text-cyber-success');
+        setIsBackendOnline(true);
+      } else {
+        setStatusText('API Error');
+        setStatusColor('text-cyber-danger');
+        setIsBackendOnline(false);
       }
     } catch (error) {
       console.error('Error fetching stats:', error);
+      setStatusText('Backend Offline');
+      setStatusColor('text-cyber-danger');
+      setIsBackendOnline(false);
     }
   };
 
@@ -152,8 +164,10 @@ function App() {
             <span className="text-gray-400">SQLite (Dev)</span>
           </div>
           <div className="flex items-center gap-1.5 pt-1.5 border-t border-cyber-border/30 mt-1.5">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-cyber-success animate-pulse" />
-            <span className="text-cyber-success text-[10px]">All systems operational</span>
+            <span className={`inline-block h-1.5 w-1.5 rounded-full animate-pulse ${isBackendOnline ? 'bg-cyber-success' : 'bg-cyber-danger'}`} />
+            <span className={`${isBackendOnline ? 'text-cyber-success' : 'text-cyber-danger'} text-[10px]`}>
+              {isBackendOnline ? 'All systems operational' : 'Backend unreachable'}
+            </span>
           </div>
         </div>
       </aside>

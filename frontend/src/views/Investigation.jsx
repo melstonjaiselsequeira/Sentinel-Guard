@@ -13,22 +13,24 @@ import {
   Clock,
   HardDrive
 } from 'lucide-react';
+import { API_BASE_URL } from '../config';
 
 function Investigation({ alertId, onStatusChange }) {
-  const [alert, setAlert] = useState(null);
+  const [alertData, setAlertData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState(null);
 
   const fetchAlertDetail = async () => {
     if (!alertId) return;
     try {
       setLoading(true);
       setError(null);
-      const response = await fetch(`http://localhost:5000/api/alerts/${alertId}`);
+      const response = await fetch(`${API_BASE_URL}/api/alerts/${alertId}`);
       if (response.ok) {
         const data = await response.json();
-        setAlert(data);
+        setAlertData(data);
       } else {
         setError("Alert details could not be retrieved from the server.");
       }
@@ -41,6 +43,7 @@ function Investigation({ alertId, onStatusChange }) {
   };
 
   useEffect(() => {
+    setActionFeedback(null);
     fetchAlertDetail();
   }, [alertId]);
 
@@ -48,7 +51,8 @@ function Investigation({ alertId, onStatusChange }) {
     if (!alertId) return;
     try {
       setActionLoading(true);
-      const response = await fetch(`http://localhost:5000/api/alerts/${alertId}/action`, {
+      setActionFeedback(null);
+      const response = await fetch(`${API_BASE_URL}/api/alerts/${alertId}/action`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -56,17 +60,25 @@ function Investigation({ alertId, onStatusChange }) {
         body: JSON.stringify({ status: statusValue })
       });
       if (response.ok) {
-        const data = await response.json();
-        alert(`Security action applied: ${statusValue.replace('_', ' ')}`);
-        // Reload details
-        fetchAlertDetail();
+        setActionFeedback({
+          type: 'success',
+          message: `Security action applied: ${statusValue.replaceAll('_', ' ')}`
+        });
+        await fetchAlertDetail();
         if (onStatusChange) onStatusChange();
       } else {
-        alert("Failed to execute containment action.");
+        const errData = await response.json().catch(() => ({}));
+        setActionFeedback({
+          type: 'error',
+          message: errData.error || "Failed to execute containment action."
+        });
       }
     } catch (err) {
       console.error("Action error:", err);
-      alert("Failed to connect to backend server.");
+      setActionFeedback({
+        type: 'error',
+        message: "Failed to connect to backend server."
+      });
     } finally {
       setActionLoading(false);
     }
@@ -74,7 +86,7 @@ function Investigation({ alertId, onStatusChange }) {
 
   const handleDownloadPDF = () => {
     if (!alertId) return;
-    window.open(`http://localhost:5000/api/alerts/${alertId}/pdf`, '_blank');
+    window.open(`${API_BASE_URL}/api/alerts/${alertId}/pdf`, '_blank');
   };
 
   if (!alertId) {
@@ -105,6 +117,11 @@ function Investigation({ alertId, onStatusChange }) {
       </div>
     );
   }
+
+  if (!alertData) return null;
+
+  // Alias locally so JSX references stay concise without shadowing window.alert in handlers
+  const alert = alertData;
 
   // Format arrays safely
   const rules = alert.rules_violated || [];
@@ -141,7 +158,7 @@ function Investigation({ alertId, onStatusChange }) {
 
         <div className="flex items-center gap-3">
           <span className={`px-2.5 py-1 text-xs font-bold font-mono rounded border ${getStatusBadgeClass(alert.status)}`}>
-            {alert.status.replace('_', ' ')}
+            {alert.status.replaceAll('_', ' ')}
           </span>
           <button
             onClick={handleDownloadPDF}
@@ -386,6 +403,15 @@ function Investigation({ alertId, onStatusChange }) {
 
               {/* Action Buttons */}
               <div className="pt-2">
+                {actionFeedback && (
+                  <div className={`mb-3 px-3 py-2 rounded-lg border font-mono text-xs ${
+                    actionFeedback.type === 'success'
+                      ? 'bg-cyber-success/10 border-cyber-success/30 text-cyber-success'
+                      : 'bg-cyber-danger/10 border-cyber-danger/30 text-cyber-danger'
+                  }`}>
+                    {actionFeedback.message}
+                  </div>
+                )}
                 <span className="text-[10px] text-cyber-textMuted uppercase font-mono block mb-2.5">Apply Response Vector:</span>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <button

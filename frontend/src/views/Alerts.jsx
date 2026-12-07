@@ -9,6 +9,7 @@ import {
   AlertOctagon,
   Download
 } from 'lucide-react';
+import { API_BASE_URL } from '../config';
 
 const SEVERITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
 
@@ -30,7 +31,7 @@ function Alerts({ navigateToAlert }) {
 
   // Fetch departments list once on mount
   useEffect(() => {
-    fetch('http://localhost:5000/api/departments')
+    fetch(`${API_BASE_URL}/api/departments`)
       .then(r => r.ok ? r.json() : [])
       .then(data => setDepartments(Array.isArray(data) ? data : []))
       .catch(() => setDepartments([]))
@@ -52,7 +53,7 @@ function Alerts({ navigateToAlert }) {
   } = {}) => {
     try {
       setLoading(true);
-      let url = 'http://localhost:5000/api/alerts?';
+      let url = `${API_BASE_URL}/api/alerts?`;
 
       if (dept)     url += `department=${encodeURIComponent(dept)}&`;
       if (severity) url += `severity=${encodeURIComponent(severity)}&`;
@@ -312,7 +313,7 @@ function Alerts({ navigateToAlert }) {
                   </td>
                   <td className="px-6 py-4">
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getStatusStyle(alert.status)}`}>
-                      {alert.status.replace('_', ' ')}
+                      {alert.status.replaceAll('_', ' ')}
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">

@@ -25,6 +25,7 @@ import {
   Pie,
   Cell
 } from 'recharts';
+import { API_BASE_URL } from '../config';
 
 const COLORS = {
   CRITICAL: '#ef4444',
@@ -41,35 +42,37 @@ function Dashboard({ navigateToAlert, onStatsRefresh }) {
   const [recentAlerts, setRecentAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
+  const fetchData = async (isInitial = false) => {
     try {
-      setLoading(true);
-      // Fetch Summary
-      const sumRes = await fetch('http://localhost:5000/api/dashboard/summary');
-      const sumData = await sumRes.json();
-      setSummary(sumData);
+      if (isInitial) setLoading(true);
+      const [sumRes, chartRes, alertsRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/dashboard/summary`),
+        fetch(`${API_BASE_URL}/api/dashboard/charts`),
+        fetch(`${API_BASE_URL}/api/alerts?limit=5`),
+      ]);
 
-      // Fetch Charts
-      const chartRes = await fetch('http://localhost:5000/api/dashboard/charts');
-      const chartData = await chartRes.json();
-      setCharts(chartData);
-
-      // Fetch Recent Alerts
-      const alertsRes = await fetch('http://localhost:5000/api/alerts?limit=5');
-      const alertsData = await alertsRes.json();
-      setRecentAlerts(alertsData.slice(0, 5)); // show top 5
+      if (sumRes.ok) {
+        setSummary(await sumRes.json());
+      }
+      if (chartRes.ok) {
+        setCharts(await chartRes.json());
+      }
+      if (alertsRes.ok) {
+        const alertsData = await alertsRes.json();
+        setRecentAlerts(Array.isArray(alertsData) ? alertsData.slice(0, 5) : []);
+      }
 
       if (onStatsRefresh) onStatsRefresh();
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
     } finally {
-      setLoading(false);
+      if (isInitial) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 10000); // refresh every 10s
+    fetchData(true);
+    const interval = setInterval(() => fetchData(false), 10000); // silent refresh every 10s
     return () => clearInterval(interval);
   }, []);
 
@@ -419,20 +422,31 @@ function Dashboard({ navigateToAlert, onStatsRefresh }) {
                   return 'bg-cyber-success/20 text-emerald-100 border border-cyber-success/30';
                 };
 
-                return depts.map(dept => (
-                  <React.Fragment key={dept}>
-                    <div className="text-left text-xs font-semibold py-2 self-center text-gray-300">{dept}</div>
-                    <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(getScore(dept, 'night'))}`}>
-                      {getScore(dept, 'night') || '0.0'}
-                    </div>
-                    <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(Math.max(getScore(dept, 'morning'), getScore(dept, 'afternoon')))}`}>
-                      {Math.max(getScore(dept, 'morning'), getScore(dept, 'afternoon')) || '0.0'}
-                    </div>
-                    <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(getScore(dept, 'evening'))}`}>
-                      {getScore(dept, 'evening') || '0.0'}
-                    </div>
-                  </React.Fragment>
-                ));
+                return depts.map(dept => {
+                  const nightScore = getScore(dept, 'night');
+                  const morningScore = getScore(dept, 'morning');
+                  const afternoonScore = getScore(dept, 'afternoon');
+                  const dayBuckets = [morningScore, afternoonScore].filter(s => s > 0);
+                  const daytimeScore = dayBuckets.length > 0
+                    ? Math.round(dayBuckets.reduce((a, b) => a + b, 0) / dayBuckets.length)
+                    : 0;
+                  const eveningScore = getScore(dept, 'evening');
+
+                  return (
+                    <React.Fragment key={dept}>
+                      <div className="text-left text-xs font-semibold py-2 self-center text-gray-300">{dept}</div>
+                      <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(nightScore)}`}>
+                        {nightScore || '0.0'}
+                      </div>
+                      <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(daytimeScore)}`}>
+                        {daytimeScore || '0.0'}
+                      </div>
+                      <div className={`text-xs py-2 px-1 rounded font-bold ${getColorClass(eveningScore)}`}>
+                        {eveningScore || '0.0'}
+                      </div>
+                    </React.Fragment>
+                  );
+                });
               })()}
             </div>
           </div>
@@ -478,14 +492,12 @@ function Dashboard({ navigateToAlert, onStatsRefresh }) {
                       <td className="py-3 text-right">
                         <button
                           onClick={() => {
-                            // Find the first alert for this user to transition to
-                            fetch(`http://localhost:5000/api/alerts?user=${user.username}`)
+                            // Find the highest-risk alert for this user to inspect
+                            fetch(`${API_BASE_URL}/api/alerts?user=${encodeURIComponent(user.username)}&sort=risk_score&limit=1`)
                               .then(res => res.json())
                               .then(data => {
                                 if (data && data.length > 0) {
                                   navigateToAlert(data[0].id);
-                                } else {
-                                  alert("No specific alerts found for user.");
                                 }
                               });
                           }}

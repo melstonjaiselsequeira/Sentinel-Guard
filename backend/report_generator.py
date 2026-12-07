@@ -1,10 +1,19 @@
 import os
 import json
+from datetime import datetime
+from xml.sax.saxutils import escape as xml_escape
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 import database
+import detection_engine
+
+
+def _safe(value, default="N/A"):
+    if value is None or value == "":
+        return xml_escape(str(default))
+    return xml_escape(str(value))
 
 def get_severity_color(severity):
     sev = severity.upper()
@@ -146,33 +155,33 @@ def generate_pdf_report(alert_id, dest_path):
     meta_data = [
         [
             Paragraph("<b>Subject User</b>", table_cell_style),
-            Paragraph(alert['username'], table_cell_style),
+            Paragraph(_safe(alert['username']), table_cell_style),
             Paragraph("<b>Timestamp</b>", table_cell_style),
-            Paragraph(alert['timestamp'], table_cell_style)
+            Paragraph(_safe(alert['timestamp']), table_cell_style)
         ],
         [
             Paragraph("<b>Department</b>", table_cell_style),
-            Paragraph(alert['department'], table_cell_style),
+            Paragraph(_safe(alert['department']), table_cell_style),
             Paragraph("<b>Data Asset</b>", table_cell_style),
-            Paragraph(alert['data_asset'], table_cell_style)
+            Paragraph(_safe(alert['data_asset']), table_cell_style)
         ],
         [
             Paragraph("<b>Role</b>", table_cell_style),
-            Paragraph(user['role'] if user else "Unknown", table_cell_style),
+            Paragraph(_safe(user['role'] if user else "Unknown"), table_cell_style),
             Paragraph("<b>Data Sensitivity</b>", table_cell_style),
-            Paragraph(alert['data_sensitivity'], table_cell_style)
+            Paragraph(_safe(alert['data_sensitivity']), table_cell_style)
         ],
         [
             Paragraph("<b>Tenure</b>", table_cell_style),
             Paragraph(f"{user['tenure_months']} months" if user else "N/A", table_cell_style),
             Paragraph("<b>Access Method</b>", table_cell_style),
-            Paragraph(alert['access_method'], table_cell_style)
+            Paragraph(_safe(alert['access_method']), table_cell_style)
         ],
         [
             Paragraph("<b>Export Rowcount</b>", table_cell_style),
             Paragraph(f"{alert['rowcount']:,} records", table_cell_style),
             Paragraph("<b>Destination</b>", table_cell_style),
-            Paragraph(alert['destination'], table_cell_style)
+            Paragraph(_safe(alert['destination']), table_cell_style)
         ]
     ]
     
@@ -214,8 +223,8 @@ def generate_pdf_report(alert_id, dest_path):
             ],
             [
                 Paragraph("Primary Destinations", table_cell_style),
-                Paragraph(", ".join([d['destination'] for d in json.loads(baseline['top_destinations'])[:3]]), table_cell_style),
-                Paragraph(alert['destination'], table_cell_style)
+                Paragraph(_safe(", ".join([d['destination'] for d in json.loads(baseline['top_destinations'])[:3]])), table_cell_style),
+                Paragraph(_safe(alert['destination']), table_cell_style)
             ]
         ]
     else:
@@ -257,12 +266,12 @@ def generate_pdf_report(alert_id, dest_path):
     
     violations_data = []
     if rules_violated:
-        violations_data.append([Paragraph("<b>Rule Violations Checked:</b>", table_cell_style), Paragraph("<br/>".join([f"• {r} (Weight: {detection_engine.RULE_WEIGHTS.get(r, 10)})" for r in rules_violated]), table_cell_style)])
+        violations_data.append([Paragraph("<b>Rule Violations Checked:</b>", table_cell_style), Paragraph("<br/>".join([f"• {_safe(r)} (Weight: {detection_engine.RULE_WEIGHTS.get(r, 10)})" for r in rules_violated]), table_cell_style)])
     else:
         violations_data.append([Paragraph("<b>Rule Violations Checked:</b>", table_cell_style), Paragraph("No predefined static security rules violated.", table_cell_style)])
         
     if anoms_detected:
-        violations_data.append([Paragraph("<b>Statistical Anomalies:</b>", table_cell_style), Paragraph("<br/>".join([f"• {a}" for a in anoms_detected]), table_cell_style)])
+        violations_data.append([Paragraph("<b>Statistical Anomalies:</b>", table_cell_style), Paragraph("<br/>".join([f"• {_safe(a)}" for a in anoms_detected]), table_cell_style)])
     else:
         violations_data.append([Paragraph("<b>Statistical Anomalies:</b>", table_cell_style), Paragraph("No statistical anomalies detected.", table_cell_style)])
         
@@ -279,7 +288,7 @@ def generate_pdf_report(alert_id, dest_path):
     
     # 6. AI Analysis & Narrative
     story.append(Paragraph("4. AI Investigation Narrative", heading_style))
-    narrative_p = Paragraph(alert['ai_narrative'] if alert['ai_narrative'] else "No auto-narrative available.", narrative_style)
+    narrative_p = Paragraph(_safe(alert['ai_narrative'], "No auto-narrative available."), narrative_style)
     narrative_table = Table([[narrative_p]], colWidths=[540])
     narrative_table.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,-1), colors.HexColor('#f1f5f9')),

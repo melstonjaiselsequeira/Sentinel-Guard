@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Zap
 } from 'lucide-react';
+import { API_BASE_URL } from '../config';
 
 const REQUIRED_LOG_COLS = [
   'timestamp', 'user_id', 'username', 'department', 'data_asset', 
@@ -23,9 +24,31 @@ const REQUIRED_PROFILE_COLS = [
   'approved_data_assets', 'typical_access_hours', 'avg_queries_per_day', 'avg_rowcount_per_query'
 ];
 
-function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
-  if (!isOpen) return null;
+function parseCsvLine(line) {
+  const result = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
 
+function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
   const [activeTab, setActiveTab] = useState('upload'); // 'sample', 'upload', 'refresh'
   const [logFile, setLogFile] = useState(null);
   const [profileFile, setProfileFile] = useState(null);
@@ -43,8 +66,9 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
   const logInputRef = useRef(null);
   const profileInputRef = useRef(null);
 
-  const handleFileChange = (e, isLogs) => {
-    const file = e.target.files[0];
+  if (!isOpen) return null;
+
+  const processSelectedFile = (file, isLogs) => {
     if (!file) return;
 
     if (isLogs) {
@@ -56,12 +80,12 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target.result;
-      const lines = text.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line.length > 0);
       if (lines.length > 0) {
-        const headers = lines[0].split(',').map(h => h.trim().replace(/^["']|["']$/g, ''));
+        const headers = parseCsvLine(lines[0]).map(h => h.replace(/^["']|["']$/g, ''));
         const previewRows = [];
         for (let i = 1; i < Math.min(lines.length, 5); i++) {
-          const cols = lines[i].split(',').map(c => c.trim().replace(/^["']|["']$/g, ''));
+          const cols = parseCsvLine(lines[i]);
           const rowObj = {};
           headers.forEach((h, idx) => {
             rowObj[h] = cols[idx] || '';
@@ -78,6 +102,18 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
       }
     };
     reader.readAsText(file);
+  };
+
+  const handleFileChange = (e, isLogs) => {
+    processSelectedFile(e.target.files[0], isLogs);
+  };
+
+  const handleDrop = (e, isLogs) => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      processSelectedFile(file, isLogs);
+    }
   };
 
   const handleIngest = async (isLogs) => {
@@ -105,7 +141,7 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
     formData.append('file', file);
 
     try {
-      const endpoint = isLogs ? 'http://localhost:5000/api/ingest/logs' : 'http://localhost:5000/api/ingest/profiles';
+      const endpoint = isLogs ? `${API_BASE_URL}/api/ingest/logs` : `${API_BASE_URL}/api/ingest/profiles`;
       const response = await fetch(endpoint, {
         method: 'POST',
         body: formData
@@ -137,7 +173,7 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
     setImportResult(null);
     setStatus({ type: 'info', message: 'Importing sample dataset... This may take a few seconds.' });
     try {
-      const response = await fetch('http://localhost:5000/api/import-dataset', { method: 'POST' });
+      const response = await fetch(`${API_BASE_URL}/api/import-dataset`, { method: 'POST' });
       const data = await response.json();
       if (response.ok && data.success) {
         setImportResult(data);
@@ -158,7 +194,7 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
     setRefreshResult(null);
     setStatus({ type: 'info', message: 'Recalculating baseline statistics and retraining Isolation Forest... This might take up to 10 seconds.' });
     try {
-      const response = await fetch('http://localhost:5000/api/refresh-analysis', { method: 'POST' });
+      const response = await fetch(`${API_BASE_URL}/api/refresh-analysis`, { method: 'POST' });
       const data = await response.json();
       if (response.ok && data.success) {
         setRefreshResult(data);
@@ -176,23 +212,23 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
 
   const downloadTemplate = (isLogs) => {
     let headers = REQUIRED_LOG_COLS;
-    let sampleRow = ['2025-04-21 08:30:00', 'USR1022', 'john.doe', 'Engineering', 'production_postgres_db', 'HIGH', 'SELECT', '250', 'WEB_CONSOLE', 'INTERNAL'];
+    let sampleRow = ['2025-04-21 08:30:00', 'USR1022', 'john.doe', 'Engineering', 'production_database', 'HIGH', 'SELECT', '250', 'WEB_CONSOLE', 'INTERNAL'];
     if (!isLogs) {
       headers = REQUIRED_PROFILE_COLS;
-      sampleRow = ['USR1022', 'john.doe', 'Engineering', 'Software Engineer', '24', '[production_postgres_db,github_repository]', '[8,9,10,11,12,13,14,15,16,17]', '25', '400'];
+      sampleRow = ['USR1022', 'john.doe', 'Engineering', 'Software Engineer', '24', '["production_database","github_repositories"]', '[8,9,10,11,12,13,14,15,16,17]', '25', '400'];
     }
 
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + headers.join(',') + '\n' 
-      + sampleRow.map(val => `"${val}"`).join(',');
-      
-    const encodedUri = encodeURI(csvContent);
+    const escapeCsvField = (val) => `"${String(val).replace(/"/g, '""')}"`;
+    const csvBody = headers.join(',') + '\n' + sampleRow.map(escapeCsvField).join(',');
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", url);
     link.setAttribute("download", isLogs ? "sentinel_logs_template.csv" : "sentinel_profiles_template.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -295,6 +331,8 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
                   </p>
                   <div 
                     onClick={() => logInputRef.current.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => handleDrop(e, true)}
                     className="border-2 border-dashed border-cyber-border hover:border-cyber-success rounded-xl p-6 text-center cursor-pointer transition-all duration-200 bg-cyber-bg/30 hover:bg-cyber-success/5"
                   >
                     <input 
@@ -371,6 +409,8 @@ function DatasetManagementModal({ isOpen, onClose, onRefreshStats }) {
                   </p>
                   <div 
                     onClick={() => profileInputRef.current.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => handleDrop(e, false)}
                     className="border-2 border-dashed border-cyber-border hover:border-cyber-purple rounded-xl p-6 text-center cursor-pointer transition-all duration-200 bg-cyber-bg/30 hover:bg-cyber-purple/5"
                   >
                     <input 

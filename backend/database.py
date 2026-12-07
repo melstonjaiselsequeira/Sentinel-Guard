@@ -5,8 +5,9 @@ import json
 DB_FILE = os.path.join(os.path.dirname(__file__), 'sentinel_guard.db')
 
 def get_db_connection():
-    conn = sqlite3.connect(DB_FILE)
+    conn = sqlite3.connect(DB_FILE, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA journal_mode=WAL;')
     return conn
 
 def init_db():
@@ -66,6 +67,12 @@ def init_db():
         )
     ''')
     
+    # Indexes for fast dashboard queries and filtering
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON access_logs(timestamp)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_user_id ON access_logs(user_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_severity ON access_logs(severity)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_department ON access_logs(department)')
+
     conn.commit()
     conn.close()
 
@@ -128,6 +135,35 @@ def save_logs(logs_list):
             json.dumps(log.get('anomalies_detected', [])),
             log.get('ai_narrative', ''),
             log.get('status', 'OPEN')
+        ))
+    conn.commit()
+    conn.close()
+
+
+def update_evaluated_logs(logs_list):
+    """
+    Updates risk scoring fields in place by log id, preserving alert IDs and statuses.
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    for log in logs_list:
+        cursor.execute('''
+            UPDATE access_logs
+            SET timestamp = ?,
+                risk_score = ?,
+                severity = ?,
+                rules_violated = ?,
+                anomalies_detected = ?,
+                ai_narrative = ?
+            WHERE id = ?
+        ''', (
+            log['timestamp'],
+            float(log.get('risk_score', 0.0)),
+            log.get('severity', 'LOW'),
+            json.dumps(log.get('rules_violated', [])),
+            json.dumps(log.get('anomalies_detected', [])),
+            log.get('ai_narrative', ''),
+            int(log['id']),
         ))
     conn.commit()
     conn.close()
