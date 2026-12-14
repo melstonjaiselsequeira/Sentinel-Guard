@@ -4,17 +4,13 @@ import {
   LayoutDashboard, 
   AlertTriangle, 
   FileText, 
-  Network, 
-  CheckCircle2, 
   Database,
-  Radio,
-  Settings
+  Radio
 } from 'lucide-react';
 
 import Dashboard from './views/Dashboard';
 import Alerts from './views/Alerts';
 import Investigation from './views/Investigation';
-import Architecture from './views/Architecture';
 import DatasetManagementModal from './components/DatasetManagementModal';
 import { API_BASE_URL } from './config';
 
@@ -133,18 +129,6 @@ function App() {
               <FileText className="h-4 w-4 shrink-0" />
               Investigation Workspace
             </button>
-
-            <button
-              onClick={() => setActivePage('architecture')}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                activePage === 'architecture'
-                  ? 'bg-cyber-success/10 text-cyber-success border border-cyber-success/20 shadow-[0_0_12px_rgba(16,185,129,0.08)]'
-                  : 'text-cyber-textMuted hover:text-cyber-textActive hover:bg-cyber-cardHover/40 border border-transparent'
-              }`}
-            >
-              <Network className="h-4 w-4 shrink-0" />
-              Scalability Architecture
-            </button>
           </nav>
         </div>
 
@@ -234,9 +218,6 @@ function App() {
                 fetchStats();
               }}
             />
-          )}
-          {activePage === 'architecture' && (
-            <Architecture />
           )}
         </div>
       </main>

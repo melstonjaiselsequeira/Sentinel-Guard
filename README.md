@@ -3,16 +3,93 @@
 [CYBER SECURITY ] Project by Societe
 
 **Sentinel Guard** is a full-stack Insider Threat & Data Access Monitoring platform. It ingests user access logs, applies rule-based and ML-powered anomaly detection (Isolation Forest), computes per-user behavioral baselines, and surfaces actionable security alerts through a modern React dashboard.
+
+---
+
+## 🎯 Why This Project Is Needed
+
+Traditional security tools (firewalls, IDS/IPS, and perimeter defenses) focus on keeping **external attackers** out—but some of the most damaging data breaches come from **inside the organization**:
+
+- **Authorized access abuse**: Employees, contractors, or compromised internal accounts already have valid credentials, so standard login checks don't flag them.
+- **Silent data exfiltration**: Bulk exports of sensitive customer, HR, or financial records to USB drives or personal email accounts often blend into thousands of normal daily queries.
+- **Alert fatigue in SOC teams**: Raw audit logs lack behavioral context (what is normal for *this* specific employee?), leaving analysts overwhelmed with false positives and slow manual investigations.
+
+Sentinel Guard bridges this gap by combining **deterministic security rules** with **per-user behavioral analytics and machine learning** so SOC teams can spot genuine insider threats in seconds.
+
+---
+
+## 💡 What It Is Useful For
+
+- **Banking & Financial Services Security**: Monitoring access to high-sensitivity assets like customer vaults, general ledger/ERP databases, and HR systems.
+- **Data Loss Prevention (DLP) & Exfiltration Detection**: Catching unusual bulk exports (`>10k` rows), off-hours database queries, USB transfers, and external email destinations.
+- **Privilege & Cross-Department Abuse Monitoring**: Detecting when a user accesses data assets outside their approved systems or belonging to another department.
+- **SOC Triage & Forensic Reporting**: Giving analysts a centralized Alert Center, per-incident behavioral comparison, auto-generated investigation narratives, status workflows (`Open`, `Under Investigation`, `Escalated`, `Resolved`, `False Positive`), and one-click **PDF Incident Reports** for compliance and auditing.
+
+---
+
+## ⚙️ How It Works
+
+Sentinel Guard runs a 5-stage threat detection pipeline on every ingested access log:
+
+1. **Data Ingestion & Normalization**
+   - Ingests employee directory profiles (`user_profiles.csv`) and access audit logs (`data_access_logs.csv`) via CSV upload or the built-in sample dataset.
+   - Normalizes timestamps to ISO-8601 and maps raw system/resource names to standardized enterprise data assets.
+2. **Per-User Behavioral Baseline Profiling**
+   - Learns each employee's normal operating pattern from historical logs: typical access hours, average daily query frequency, average/standard-deviation row counts, common data assets, and usual destinations.
+3. **Hybrid Threat Detection Engine**
+   - **Rule-Based Engine (40% weight)**: Checks 8 weighted security rules—*Off-hours Access*, *Restricted Data Access*, *Bulk Export (>10k rows)*, *External Email Destination*, *USB Destination*, *Non-Approved Asset Access*, *Cross-Department Access*, and *First-Time Sensitive Access*.
+   - **Statistical & ML Anomaly Engine (40% weight)**: Computes per-user Z-scores, extreme volume spikes (`>5×` baseline), access-time offset deviations, and runs a **Pure-Python Isolation Forest** across multi-dimensional features (`hour`, `rowcount`, `sensitivity`, `query_type`).
+   - **Data Sensitivity Factor (20% weight)**: Weights events by target asset classification (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+4. **Risk Scoring & Severity Classification**
+   - Combines all signals into a **0–100 Risk Score** mapped to `LOW` (0–25), `MEDIUM` (26–50), `HIGH` (51–75), and `CRITICAL` (76–100).
+5. **Explainable Investigation & Remediation**
+   - Generates a plain-English **AI Investigation Narrative** explaining *why* the event is suspicious relative to the user's baseline, surfaces it on the **Executive Dashboard** and **Alert Center**, lets analysts take containment actions, and exports formatted **PDF Incident Reports**.
+
+---
+
+## 🏗️ System Architecture
+
+```mermaid
+flowchart TD
+    A["CSV Upload / Sample Dataset<br/>(Access Logs + User Profiles)"] --> B["Flask REST API<br/>(backend/app.py)"]
+
+    subgraph Engine["Detection & Analytics Pipeline (backend/detection_engine.py)"]
+        C["Timestamp Normalization &<br/>Asset Mapping"]
+        D["Per-User Behavioral<br/>Baseline Profiler"]
+        E["Rule-Based Engine<br/>(8 Weighted Security Rules - 40%)"]
+        F["Statistical & ML Engine<br/>(Z-Score + Isolation Forest - 40%)"]
+        G["Data Sensitivity Weighting<br/>(LOW / MED / HIGH / CRIT - 20%)"]
+        H["Risk Scoring (0-100) &<br/>AI Narrative Generator"]
+
+        C --> D
+        D --> E
+        D --> F
+        D --> G
+        E --> H
+        F --> H
+        G --> H
+    end
+
+    B --> C
+    H --> I[("SQLite Database<br/>(users, access_logs, user_baselines)")]
+
+    I --> B
+    B --> J["PDF Incident Report Generator<br/>(ReportLab -> In-Memory Stream)"]
+    B --> K["React + Vite + Tailwind UI<br/>(Dashboard, Alert Center, Investigation)"]
+```
+
 ---
 
 ## 📁 Project Structure
 
 ```
 sentinel-guard/
+├── api/
+│   └── index.py              # Vercel Python serverless entry point
 ├── backend/                  # Python Flask API
-│   ├── app.py                # Main Flask application & API routes
+│   ├── app.py                # Main Flask application, API routes & static serving
 │   ├── database.py           # SQLite database setup & queries
-│   ├── detection_engine.py   # Rule engine + Isolation Forest ML model
+│   ├── detection_engine.py   # Rule engine + Pure-Python Isolation Forest ML model
 │   ├── import_dataset.py     # Sample data import logic
 │   ├── report_generator.py   # PDF incident report generator (ReportLab)
 │   ├── requirements.txt      # Python dependencies
@@ -22,14 +99,17 @@ sentinel-guard/
 │   │   ├── views/
 │   │   │   ├── Dashboard.jsx       # Main analytics dashboard
 │   │   │   ├── Alerts.jsx          # Alert list & filtering
-│   │   │   ├── Investigation.jsx   # Per-alert deep-dive view
-│   │   │   └── Architecture.jsx    # System architecture diagram
-│   │   └── components/             # Reusable UI components
+│   │   │   └── Investigation.jsx   # Per-alert deep-dive view
+│   │   ├── components/             # Reusable UI components
+│   │   └── config.js               # Environment-aware API base URL
 │   ├── package.json
 │   └── vite.config.js
-└── sample_data/              # Sample CSV files for quick demo
-    ├── data_access_logs.csv  # Sample access log events
-    └── user_profiles.csv     # Sample user profiles
+├── sample_data/              # Sample CSV files for quick demo
+│   ├── data_access_logs.csv  # Sample access log events
+│   └── user_profiles.csv     # Sample user profiles
+├── Dockerfile                # Multi-stage Docker build (Node + Python) for Render
+├── render.yaml               # Render single-service Blueprint config
+└── vercel.json               # Vercel full-stack routing config
 ```
 
 ---
