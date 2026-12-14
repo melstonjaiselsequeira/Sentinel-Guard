@@ -196,6 +196,32 @@ curl -X POST http://localhost:5000/api/import-dataset
 
 ---
 
+## ☁️ Deploying to Render (Recommended — Frontend + Backend in One Service)
+
+Sentinel Guard includes a 2-stage `Dockerfile` and `render.yaml` that build the React frontend and serve both the UI and Flask API from a **single Render Web Service** on one URL.
+
+1. **Push your repository to GitHub:**
+   ```powershell
+   git add .
+   git commit -m "Add single-service Render Docker deployment"
+   git push origin main
+   ```
+2. **Deploy on Render:**
+   - Go to [dashboard.render.com](https://dashboard.render.com) and sign in with GitHub.
+   - Click **New + → Web Service** (or **New + → Blueprint** to auto-read `render.yaml`).
+   - Select your `Sentinel-Guard` repository.
+   - Set **Runtime / Language** to **Docker** (auto-detected from `Dockerfile`).
+   - Leave **Root Directory** blank and **Instance Type** on **Free**.
+   - Click **Create Web Service**.
+3. **Verify:**
+   - Open `https://<your-service>.onrender.com/api/health` → `{"status": "ok"}`.
+   - Open `https://<your-service>.onrender.com` → dashboard loads with sample data automatically.
+
+> [!NOTE]
+> Render's free tier spins down after 15 minutes of inactivity, so the first request after idle takes ~30–50 seconds to wake up.
+
+---
+
 ## ☁️ Deploying to Vercel (Frontend + Backend Together)
 
 Sentinel Guard is pre-configured to deploy **both the React frontend and the Python Flask API** in a single Vercel project using `vercel.json` and `api/index.py`.

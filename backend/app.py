@@ -3,7 +3,7 @@ import csv
 import io
 import json
 from collections import defaultdict
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 
 import database
@@ -607,6 +607,26 @@ def refresh_analysis():
         })
     except Exception as e:
         return jsonify({'error': f'Failed to refresh analysis: {str(e)}'}), 500
+
+
+FRONTEND_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist'))
+
+
+@app.route('/', defaults={'path': ''})
+@app.route('/<path:path>')
+def serve_frontend(path):
+    """Serve built React frontend when present (used for single-service Render/Docker deploys)."""
+    if path.startswith('api/'):
+        return jsonify({'error': 'Not found'}), 404
+    if os.path.isdir(FRONTEND_DIST):
+        if path:
+            candidate = os.path.abspath(os.path.join(FRONTEND_DIST, path))
+            if candidate.startswith(FRONTEND_DIST + os.sep) and os.path.isfile(candidate):
+                return send_from_directory(FRONTEND_DIST, path)
+        index_file = os.path.join(FRONTEND_DIST, 'index.html')
+        if os.path.isfile(index_file):
+            return send_from_directory(FRONTEND_DIST, 'index.html')
+    return jsonify({'status': 'ok', 'message': 'SentinelGuard API is running'})
 
 
 if __name__ == '__main__':
